@@ -1,0 +1,516 @@
+{
+  "name": "n8n-hubspot-pipeline-stage-exit-criteria-gatekeeper",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "hubspot-deal-stage-gatekeeper",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "11111111-1111-4111-8111-111111111101",
+      "name": "Webhook: HubSpot Deal Stage Change",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1120,
+        120
+      ],
+      "webhookId": "YOUR_WEBHOOK_ID"
+    },
+    {
+      "parameters": {
+        "jsCode": "const rawInput = $input.first().json || {};\nconst candidateList = Array.isArray(rawInput)\n  ? rawInput\n  : Array.isArray(rawInput.body)\n    ? rawInput.body\n    : [rawInput.body && typeof rawInput.body === 'object' ? rawInput.body : rawInput];\n\nconst normalized = [];\n\nfor (const ev of candidateList) {\n  if (!ev || typeof ev !== 'object') continue;\n\n  const propName = String(ev.propertyName || ev.property_name || '').trim();\n  if (propName && propName !== 'dealstage') continue;\n\n  const dealId = String(ev.objectId || ev.dealId || ev.deal_id || '').trim();\n  if (!dealId) continue;\n\n  const newStage = String(ev.propertyValue || ev.newStage || ev.dealstage || '').trim();\n  const previousStage = String(ev.previousValue || ev.oldStage || ev.previous_stage || '').trim();\n  const portalId = String(ev.portalId || ev.portal_id || 'YOUR_HUBSPOT_PORTAL_ID').trim();\n  const occurredAt = String(ev.occurredAt || ev.timestamp || new Date().toISOString());\n\n  normalized.push({\n    json: {\n      dealId,\n      newStage,\n      previousStage,\n      portalId,\n      occurredAt\n    }\n  });\n}\n\nreturn normalized;"
+      },
+      "id": "11111111-1111-4111-8111-111111111102",
+      "name": "Code: Normalize Stage Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -880,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const env = typeof $env === 'object' && $env !== null ? $env : {};\n\nconst dryRun = String(env.GATEKEEPER_DRY_RUN || 'true').toLowerCase() === 'true';\nconst revertEnabled = String(env.GATEKEEPER_REVERT_ENABLED || 'true').toLowerCase() === 'true';\nconst slackNotifyEnabled = String(env.GATEKEEPER_SLACK_DM_ENABLED || 'true').toLowerCase() === 'true';\nconst fallbackStage = String(env.GATEKEEPER_FALLBACK_STAGE || 'qualifiedtobuy').trim();\nconst testPrefix = String(env.GATEKEEPER_TEST_PREFIX || 'zzz_TEST_').trim();\nconst ignoreTestDeals = String(env.GATEKEEPER_IGNORE_TEST_DEALS || 'false').toLowerCase() === 'true';\nconst decisionMakerAssocType = String(env.GATEKEEPER_DECISION_MAKER_ASSOC_TYPE || 'decision_maker').toLowerCase().trim();\nconst maxRetries = Number(env.GATEKEEPER_MAX_RETRIES || 3);\nconst retryDelayMs = Number(env.GATEKEEPER_RETRY_DELAY_MS || 1000);\n\nconst stageRules = {\n  presentationscheduled: {\n    label: 'Discovery / Scoping Complete',\n    revertTo: fallbackStage,\n    required: ['decision_maker', 'next_step_future', 'discovery_notes'],\n    minDiscoveryNotesLength: 25\n  },\n  decisionmakerboughtin: {\n    label: 'Proposal / Commercial Review',\n    revertTo: 'presentationscheduled',\n    required: ['decision_maker', 'next_step_future', 'discovery_notes', 'amount_positive'],\n    minDiscoveryNotesLength: 50\n  },\n  contractsent: {\n    label: 'Contract Sent',\n    revertTo: 'decisionmakerboughtin',\n    required: ['decision_maker', 'next_step_future', 'discovery_notes', 'amount_positive'],\n    minDiscoveryNotesLength: 50\n  },\n  closedwon: {\n    label: 'Closed Won',\n    revertTo: 'contractsent',\n    required: ['decision_maker', 'next_step_future', 'discovery_notes', 'amount_positive'],\n    minDiscoveryNotesLength: 50\n  }\n};\n\nreturn $input.all().map((item) => ({\n  json: {\n    ...item.json,\n    config: {\n      dryRun,\n      revertEnabled,\n      slackNotifyEnabled,\n      fallbackStage,\n      testPrefix,\n      ignoreTestDeals,\n      decisionMakerAssocType,\n      maxRetries,\n      retryDelayMs,\n      stageRules\n    }\n  }\n}));"
+      },
+      "id": "11111111-1111-4111-8111-111111111103",
+      "name": "Code: Load Gatekeeper Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -640,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.hubapi.com/crm/v3/objects/deals/{{ $json.dealId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotApi",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "properties",
+              "value": "dealname,dealstage,pipeline,amount,closedate,hubspot_owner_id,hs_next_step,discovery_notes,decision_maker_confirmed"
+            },
+            {
+              "name": "associations",
+              "value": "contacts"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "11111111-1111-4111-8111-111111111104",
+      "name": "HTTP: Fetch HubSpot Deal & Contacts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -400,
+        120
+      ],
+      "credentials": {
+        "hubspotApi": {
+          "id": "YOUR_HUBSPOT_CREDENTIAL_ID",
+          "name": "YOUR_HUBSPOT_CREDENTIAL"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const errInfo = $input.first()?.json || {};\nconst prevData = $('Code: Load Gatekeeper Config').first()?.json || {};\n\nreturn [\n  {\n    json: {\n      status: 'ERROR_FETCH_DEAL',\n      dealId: prevData.dealId || 'UNKNOWN',\n      newStage: prevData.newStage || 'UNKNOWN',\n      previousStage: prevData.previousStage || 'UNKNOWN',\n      errorMessage: errInfo.message || errInfo.error || 'Failed to fetch deal from HubSpot API',\n      timestamp: new Date().toISOString()\n    }\n  }\n];"
+      },
+      "id": "11111111-1111-4111-8111-111111111105",
+      "name": "Code: Format Fetch Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -160,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const dealResponse = $input.first()?.json || {};\nconst ctx = $('Code: Load Gatekeeper Config').first()?.json || {};\nconst config = ctx.config || {};\n\nconst props = dealResponse.properties && typeof dealResponse.properties === 'object'\n  ? dealResponse.properties\n  : {};\nconst dealId = String(dealResponse.id || ctx.dealId || '').trim();\nconst dealName = String(props.dealname || 'Deal ' + dealId).trim();\nconst currentStage = String(props.dealstage || ctx.newStage || '').trim();\nconst targetStage = String(ctx.newStage || currentStage).trim();\nconst ownerId = props.hubspot_owner_id ? String(props.hubspot_owner_id).trim() : '';\n\nconst testPrefix = String(config.testPrefix || 'zzz_TEST_');\nconst isTestDeal = Boolean(testPrefix) && dealName.toLowerCase().startsWith(testPrefix.toLowerCase());\n\nif (isTestDeal && config.ignoreTestDeals) {\n  return [\n    {\n      json: {\n        dealId,\n        dealName,\n        targetStage,\n        currentStage,\n        ownerId,\n        isTestDeal,\n        compliant: true,\n        skipped: true,\n        skipReason: 'Test record ignored by GATEKEEPER_IGNORE_TEST_DEALS=true',\n        violations: [],\n        revertToStage: null,\n        config\n      }\n    }\n  ];\n}\n\nconst stageRules = config.stageRules && typeof config.stageRules === 'object' ? config.stageRules : {};\nconst rule = stageRules[targetStage];\nif (!rule) {\n  return [\n    {\n      json: {\n        dealId,\n        dealName,\n        targetStage,\n        currentStage,\n        ownerId,\n        isTestDeal,\n        compliant: true,\n        skipped: false,\n        skipReason: 'No exit criteria configured for stage ' + targetStage,\n        violations: [],\n        revertToStage: null,\n        config\n      }\n    }\n  ];\n}\n\nconst contactAssocResults = Array.isArray(dealResponse.associations?.contacts?.results)\n  ? dealResponse.associations.contacts.results\n  : [];\nconst hasAssociatedContact = contactAssocResults.length > 0;\nconst dmAssocType = String(config.decisionMakerAssocType || 'decision_maker').toLowerCase();\nconst hasRoleTaggedContact = contactAssocResults.some((c) => {\n  const types = Array.isArray(c.associationTypes) ? c.associationTypes : [];\n  return types.some((t) =>\n    String(t.label || t.type || '').toLowerCase().includes(dmAssocType)\n  );\n});\nconst decisionMakerFlag = String(props.decision_maker_confirmed || '').toLowerCase() === 'true';\nconst decisionMakerOk = hasRoleTaggedContact || decisionMakerFlag || hasAssociatedContact;\n\nconst nextStepRaw = props.hs_next_step ? String(props.hs_next_step).trim() : '';\nlet nextStepOk = false;\nlet nextStepReason = 'Missing hs_next_step value';\nif (nextStepRaw) {\n  const dateMatch = nextStepRaw.match(/\\b(\\d{4}-\\d{2}-\\d{2})\\b/);\n  if (dateMatch) {\n    const parsedDate = new Date(dateMatch[1] + 'T23:59:59Z');\n    if (!Number.isNaN(parsedDate.getTime()) && parsedDate.getTime() > Date.now()) {\n      nextStepOk = true;\n      nextStepReason = 'Valid future date (' + dateMatch[1] + ')';\n    } else {\n      nextStepReason = 'Next step date ' + dateMatch[1] + ' is in the past or today';\n    }\n  } else {\n    nextStepReason = 'Next step does not contain a valid YYYY-MM-DD date';\n  }\n}\n\nconst discoveryNotes = props.discovery_notes ? String(props.discovery_notes).trim() : '';\nconst minNotesLen = Number(rule.minDiscoveryNotesLength || 25);\nconst discoveryNotesOk = discoveryNotes.length >= minNotesLen;\n\nconst amountNum = Number(props.amount);\nconst amountOk = !Number.isNaN(amountNum) && amountNum > 0;\n\nconst violations = [];\nconst requiredList = Array.isArray(rule.required) ? rule.required : [];\n\nfor (const req of requiredList) {\n  if (req === 'decision_maker' && !decisionMakerOk) {\n    violations.push({\n      field: 'associations.contacts / decision_maker_confirmed',\n      code: 'MISSING_DECISION_MAKER',\n      message: 'No Decision Maker contact associated or confirmed on deal.'\n    });\n  }\n  if (req === 'next_step_future' && !nextStepOk) {\n    violations.push({\n      field: 'hs_next_step',\n      code: 'INVALID_NEXT_STEP_DATE',\n      message: 'Next Step must include a future YYYY-MM-DD date (' + nextStepReason + ').'\n    });\n  }\n  if (req === 'discovery_notes' && !discoveryNotesOk) {\n    violations.push({\n      field: 'discovery_notes',\n      code: 'INSUFFICIENT_DISCOVERY_NOTES',\n      message: 'Discovery Notes must be at least ' + minNotesLen + ' characters (current length: ' + discoveryNotes.length + ').'\n    });\n  }\n  if (req === 'amount_positive' && !amountOk) {\n    violations.push({\n      field: 'amount',\n      code: 'INVALID_DEAL_AMOUNT',\n      message: 'Deal Amount must be greater than 0 before advancing past scoping.'\n    });\n  }\n}\n\nconst compliant = violations.length === 0;\nconst revertToStage = !compliant\n  ? (ctx.previousStage && ctx.previousStage !== targetStage ? ctx.previousStage : (rule.revertTo || config.fallbackStage || 'qualifiedtobuy'))\n  : null;\n\nreturn [\n  {\n    json: {\n      dealId,\n      dealName,\n      stageLabel: rule.label,\n      targetStage,\n      previousStage: ctx.previousStage || '',\n      currentStage,\n      revertToStage,\n      ownerId,\n      isTestDeal,\n      compliant,\n      skipped: false,\n      violations,\n      evaluatedAt: new Date().toISOString(),\n      config\n    }\n  }\n];"
+      },
+      "id": "11111111-1111-4111-8111-111111111106",
+      "name": "Code: Evaluate Exit Criteria",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -160,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-compliant",
+              "leftValue": "={{ $json.compliant }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "11111111-1111-4111-8111-111111111107",
+      "name": "IF: Stage Exit Criteria Met?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        80,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first()?.json || {};\nreturn [\n  {\n    json: {\n      status: 'COMPLIANT',\n      dealId: item.dealId,\n      dealName: item.dealName,\n      stage: item.targetStage,\n      stageLabel: item.stageLabel || item.targetStage,\n      ownerId: item.ownerId,\n      dryRun: Boolean(item.config?.dryRun ?? true),\n      evaluatedAt: item.evaluatedAt || new Date().toISOString()\n    }\n  }\n];"
+      },
+      "id": "11111111-1111-4111-8111-111111111108",
+      "name": "Code: Log Compliant Transition",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        340,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-dry-run",
+              "leftValue": "={{ $json.config.dryRun }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "cond-revert-enabled",
+              "leftValue": "={{ $json.config.revertEnabled }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "11111111-1111-4111-8111-111111111109",
+      "name": "IF: Live Revert Enabled?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        340,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.hubapi.com/crm/v3/objects/deals/{{ $json.dealId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"properties\": {\n    \"dealstage\": \"{{ $json.revertToStage }}\"\n  }\n}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "11111111-1111-4111-8111-111111111110",
+      "name": "HTTP: Revert HubSpot Deal Stage",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        580,
+        140
+      ],
+      "credentials": {
+        "hubspotApi": {
+          "id": "YOUR_HUBSPOT_CREDENTIAL_ID",
+          "name": "YOUR_HUBSPOT_CREDENTIAL"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $('IF: Live Revert Enabled?').first()?.json || {};\nreturn [\n  {\n    json: {\n      ...item,\n      revertApplied: false,\n      simulated: true,\n      revertedAt: new Date().toISOString()\n    }\n  }\n];"
+      },
+      "id": "11111111-1111-4111-8111-111111111111",
+      "name": "Code: Simulate Deal Revert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        580,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const liveItems = $('HTTP: Revert HubSpot Deal Stage').all();\nconst simItems = $('Code: Simulate Deal Revert').all();\nconst baseItem = $('IF: Live Revert Enabled?').first()?.json || {};\n\nif (liveItems.length > 0 && !liveItems[0].json?.error) {\n  return [\n    {\n      json: {\n        ...baseItem,\n        revertApplied: true,\n        simulated: false,\n        revertedAt: new Date().toISOString()\n      }\n    }\n  ];\n}\n\nif (liveItems.length > 0 && liveItems[0].json?.error) {\n  return [\n    {\n      json: {\n        ...baseItem,\n        revertApplied: false,\n        simulated: false,\n        revertError: liveItems[0].json.message || 'HubSpot PATCH revert failed',\n        revertedAt: new Date().toISOString()\n      }\n    }\n  ];\n}\n\nreturn simItems;"
+      },
+      "id": "11111111-1111-4111-8111-111111111112",
+      "name": "Code: Merge Revert Outcome",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        820,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.hubapi.com/crm/v3/owners/{{ $json.ownerId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotApi",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "id": "11111111-1111-4111-8111-111111111113",
+      "name": "HTTP: Lookup Deal Owner",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1040,
+        220
+      ],
+      "credentials": {
+        "hubspotApi": {
+          "id": "YOUR_HUBSPOT_CREDENTIAL_ID",
+          "name": "YOUR_HUBSPOT_CREDENTIAL"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const revertCtx = $('Code: Merge Revert Outcome').first()?.json || {};\nconst ownerResp = $input.first()?.json || {};\n\nconst ownerEmail = ownerResp.email || 'rep@example.invalid';\nconst ownerName = [ownerResp.firstName, ownerResp.lastName].filter(Boolean).join(' ') || 'Deal Owner';\nconst violationsList = Array.isArray(revertCtx.violations) && revertCtx.violations.length > 0\n  ? revertCtx.violations.map((v) => '- *' + v.code + '* (`' + v.field + '`): ' + v.message).join('\\n')\n  : '- Unknown criteria mismatch';\n\nconst modeTag = revertCtx.revertApplied\n  ? 'Reverted stage from `' + revertCtx.targetStage + '` back to `' + revertCtx.revertToStage + '`.'\n  : '[DRY-RUN / NO MUTATION] Would revert from `' + revertCtx.targetStage + '` to `' + revertCtx.revertToStage + '`.';\n\nconst slackText = [\n  ':rotating_light: *Deal Stage Gatekeeper Alert — ' + (revertCtx.dealName || 'Deal') + '* (`ID: ' + (revertCtx.dealId || 'UNKNOWN') + '`)',\n  '*Owner:* ' + ownerName + ' (`' + ownerEmail + '`)',\n  '*Action:* ' + modeTag,\n  '*Missing Exit Criteria (' + (revertCtx.stageLabel || revertCtx.targetStage || 'Target Stage') + '):*',\n  violationsList\n].join('\\n');\n\nreturn [\n  {\n    json: {\n      ...revertCtx,\n      ownerEmail,\n      ownerName,\n      slackChannel: 'YOUR_SLACK_CHANNEL_NAME',\n      slackText,\n      formattedAt: new Date().toISOString()\n    }\n  }\n];"
+      },
+      "id": "11111111-1111-4111-8111-111111111114",
+      "name": "Code: Format Slack Violation Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1260,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "YOUR_SLACK_CHANNEL_NAME",
+          "mode": "name"
+        },
+        "text": "={{ $json.slackText }}",
+        "otherOptions": {}
+      },
+      "id": "11111111-1111-4111-8111-111111111115",
+      "name": "Slack: Send Rep Gatekeeper Notice",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1480,
+        220
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL_ID",
+          "name": "YOUR_SLACK_CREDENTIAL"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "content": "## HubSpot Pipeline Stage Exit Criteria Gatekeeper\n\n1. Receives real-time deal.propertyChange (dealstage) webhooks.\n2. Evaluates required properties & associations for the target stage.\n3. Reverts non-compliant deals in live mode (GATEKEEPER_DRY_RUN=false) or simulates in dry-run mode.\n4. Dispatches a formatted violation summary to Slack.",
+        "height": 180,
+        "width": 360
+      },
+      "id": "11111111-1111-4111-8111-111111111116",
+      "name": "Sticky Note: Gatekeeper Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1120,
+        -120
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook: HubSpot Deal Stage Change": {
+      "main": [
+        [
+          {
+            "node": "Code: Normalize Stage Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Normalize Stage Event": {
+      "main": [
+        [
+          {
+            "node": "Code: Load Gatekeeper Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Load Gatekeeper Config": {
+      "main": [
+        [
+          {
+            "node": "HTTP: Fetch HubSpot Deal & Contacts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP: Fetch HubSpot Deal & Contacts": {
+      "main": [
+        [
+          {
+            "node": "Code: Evaluate Exit Criteria",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code: Format Fetch Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Evaluate Exit Criteria": {
+      "main": [
+        [
+          {
+            "node": "IF: Stage Exit Criteria Met?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Stage Exit Criteria Met?": {
+      "main": [
+        [
+          {
+            "node": "Code: Log Compliant Transition",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "IF: Live Revert Enabled?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Live Revert Enabled?": {
+      "main": [
+        [
+          {
+            "node": "HTTP: Revert HubSpot Deal Stage",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code: Simulate Deal Revert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP: Revert HubSpot Deal Stage": {
+      "main": [
+        [
+          {
+            "node": "Code: Merge Revert Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code: Merge Revert Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Simulate Deal Revert": {
+      "main": [
+        [
+          {
+            "node": "Code: Merge Revert Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Merge Revert Outcome": {
+      "main": [
+        [
+          {
+            "node": "HTTP: Lookup Deal Owner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP: Lookup Deal Owner": {
+      "main": [
+        [
+          {
+            "node": "Code: Format Slack Violation Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code: Format Slack Violation Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Format Slack Violation Alert": {
+      "main": [
+        [
+          {
+            "node": "Slack: Send Rep Gatekeeper Notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "staticData": null,
+  "pinData": {},
+  "versionId": "1.0.0",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
