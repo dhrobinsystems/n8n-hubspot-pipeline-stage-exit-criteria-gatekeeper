@@ -50,6 +50,8 @@ Sales pipelines often degrade when deals advance prematurely without verified bu
 
 ## Architecture & Node Breakdown
 
+![Workflow Overview](./assets/workflow-overview.png)
+
 ### ASCII Flow Diagram
 
 ```text
