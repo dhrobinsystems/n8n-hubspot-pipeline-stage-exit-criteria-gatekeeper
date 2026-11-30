@@ -1,0 +1,10 @@
+{
+  "status": "COMPLIANT",
+  "dealId": "100099",
+  "dealName": "zzz_TEST_Harbor_Logistics_Renewal",
+  "stage": "presentationscheduled",
+  "stageLabel": "Discovery / Scoping Complete",
+  "ownerId": "200015",
+  "dryRun": true,
+  "evaluatedAt": "2026-11-30T14:12:04.815Z"
+}
